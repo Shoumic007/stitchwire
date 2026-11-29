@@ -132,7 +132,7 @@ footer a{color:#fff}
   <div class="wrap bar">
     <a class="logo" href="#top" aria-label="StitchWire home">
       <svg width="30" height="30" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#14324f"/><path d="M14 40c8-16 28-16 36 0" stroke="#f2a23a" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="6 5"/><circle cx="32" cy="24" r="5" fill="#f2a23a"/></svg>
-      Stitch<b>Wire</b>
+      <span>Stitch<b>Wire</b></span>
     </a>
     <nav class="main">
       <a href="#wire"><span class="live-dot"></span>Live Wire</a>
@@ -298,6 +298,9 @@ $('#curatedDate').textContent = fmtDate(D.curatedUpdated);
 const FEEDS = [
   { cat:"Bangladesh RMG", q:'Bangladesh (garment OR RMG OR BGMEA OR apparel) when:30d' },
   { cat:"Automation", q:'(garment OR apparel OR sewing OR textile) (robot OR automation OR humanoid OR AI factory) when:30d' },
+  { cat:"Automation", q:'sewing robot when:30d' },
+  { cat:"Automation", q:'humanoid robot garment factory when:30d' },
+  { cat:"Automation", q:'textile automation when:30d' },
   { cat:"Trade & Tariffs", q:'Bangladesh (apparel OR garment) (tariff OR exports OR EPB OR LDC) when:30d' },
   { cat:"Workers", q:'Bangladesh garment workers (wage OR protest OR jobs OR safety) when:30d' },
   { cat:"Rivals", q:'(Vietnam OR Cambodia OR India OR China) (garment OR apparel OR textile) exports when:30d' },
@@ -307,6 +310,8 @@ const gnews = q => 'https://news.google.com/rss/search?q=' + encodeURIComponent(
 const viaR2J = q => 'https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(gnews(q));
 let items = [], cat = 'All', query = '', shown = 12;
 
+const _ta=document.createElement('textarea');
+function decode(s){ _ta.innerHTML=s||''; return _ta.value; }
 function splitTitle(t){ const i = t.lastIndexOf(' - '); return i>20 ? [t.slice(0,i), t.slice(i+3)] : [t, '']; }
 function ago(ts){ const m = Math.round((Date.now()-ts)/60000); if(m<60) return m+' min ago'; const h=Math.round(m/60); if(h<48) return h+' h ago'; const d=Math.round(h/24); return d+' days ago'; }
 
@@ -316,7 +321,7 @@ async function loadFeed(f){
   const j = await r.json();
   if(j.status !== 'ok') throw new Error('feed');
   return (j.items||[]).map(it => {
-    const [title, src] = splitTitle(it.title||'');
+    const [title, src] = splitTitle(decode(it.title||''));
     const ts = Date.parse((it.pubDate||'').replace(' ','T')+'Z') || Date.parse(it.pubDate) || 0;
     return { title, src: src || (it.author||''), link: it.link, ts, cat: f.cat };
   });
@@ -324,7 +329,7 @@ async function loadFeed(f){
 
 function renderChips(){
   const counts = {}; items.forEach(i => counts[i.cat]=(counts[i.cat]||0)+1);
-  const cats = ['All', ...FEEDS.map(f=>f.cat)];
+  const cats = ['All', ...new Set(FEEDS.map(f=>f.cat))];
   $('#wireChips').innerHTML = cats.map(c => `<button class="chip ${c===cat?'on':''}" data-c="${esc(c)}">${esc(c)}<span class="n">${c==='All'?items.length:(counts[c]||0)}</span></button>`).join('');
   $('#wireChips').querySelectorAll('.chip').forEach(b => b.onclick = () => { cat=b.dataset.c; shown=12; renderChips(); renderNews(); });
 }
@@ -343,14 +348,31 @@ function renderNews(){
 $('#moreBtn').onclick = () => { shown += 12; renderNews(); };
 $('#wireSearch').oninput = e => { query = e.target.value; shown = 12; renderNews(); };
 
-async function loadWire(){
-  $('#news').innerHTML = Array(6).fill('<div class="skel"></div>').join('');
-  const res = await Promise.allSettled(FEEDS.map(loadFeed));
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+function merge(list){
   const seen = new Set();
-  items = res.flatMap(r => r.status==='fulfilled' ? r.value : [])
-    .filter(i => { const k=i.title.toLowerCase().slice(0,70); if(seen.has(k)) return false; seen.add(k); return true; })
+  return list.filter(i => { const k=i.title.toLowerCase().replace(/[^a-z0-9 ]/g,'').slice(0,60); if(seen.has(k)) return false; seen.add(k); return true; })
     .sort((a,b) => b.ts-a.ts);
-  const ok = res.filter(r=>r.status==='fulfilled').length;
+}
+async function loadWire(){
+  if(!items.length) $('#news').innerHTML = Array(6).fill('<div class="skel"></div>').join('');
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem('sw_wire')||'null'); } catch(e) {}
+  if(cached && Date.now()-cached.t < 10*60*1000 && cached.items.length){
+    items = cached.items; renderChips(); renderNews();
+    $('#wireStatus').innerHTML = `<span class="live-dot"></span>${items.length} live headlines · updated ${new Date(cached.t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`;
+    return;
+  }
+  let all = [], ok = 0;
+  for(const f of FEEDS){
+    let got = null;
+    for(let a=0; a<2 && !got; a++){ try { got = await loadFeed(f); } catch(e) { await sleep(1200); } }
+    if(got){ ok++; all = all.concat(got); items = merge(all); renderChips(); renderNews();
+      $('#wireStatus').innerHTML = `<span class="live-dot"></span>Loading… ${items.length} headlines so far`; }
+    await sleep(350);
+  }
+  items = merge(all);
+  try { if(items.length) localStorage.setItem('sw_wire', JSON.stringify({t:Date.now(), items})); } catch(e) {}
   if(!items.length){
     $('#wireStatus').textContent = 'Live feed is busy right now';
     $('#news').innerHTML = `<div class="fallback" style="grid-column:1/-1"><b>The live feed did not respond.</b> Refresh in a minute, or open the searches directly:<br>` +
