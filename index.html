@@ -363,8 +363,18 @@ async function loadWire(){
     $('#wireStatus').innerHTML = `<span class="live-dot"></span>${items.length} live headlines · updated ${new Date(cached.t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`;
     return;
   }
-  let all = [], ok = 0;
-  for(const f of FEEDS){
+  let all = [], ok = 0, done = new Set();
+  try {
+    const r = await fetch('/api/news');
+    if(r.ok){ const j = await r.json();
+      if(j.items && j.items.length){
+        all = j.items.map(i => ({...i, title: decode(i.title), src: decode(i.src)}));
+        (j.got||[]).forEach(i => done.add(i)); ok = done.size;
+        items = merge(all); renderChips(); renderNews();
+      } }
+  } catch(e) {}
+  for(const [fi, f] of FEEDS.entries()){
+    if(done.has(fi)) continue;
     let got = null;
     for(let a=0; a<2 && !got; a++){ try { got = await loadFeed(f); } catch(e) { await sleep(1200); } }
     if(got){ ok++; all = all.concat(got); items = merge(all); renderChips(); renderNews();
